@@ -68,7 +68,7 @@ Pagefind 검색 색인은 정적 빌드 결과를 사용합니다. 검색 검증
 
 같은 보고가 만료 시각 이후에도 남아 있으면 배포 검증이 다시 실패합니다. 만료 전에 Issue #50에서 공식 권고·수정 버전·실제 사용 범위를 재검토합니다. 공식 수정이나 권고 철회로 보고가 사라지면 예외를 제거하고 감사·호환성·빌드·문서 검증을 다시 수행합니다. 원본 보고는 `npm audit --json`으로 별도 확인할 수 있으며, 임시 허용 중에도 원본 명령은 실패할 수 있습니다.
 
-Nextra 4.6.1의 간접 의존성에 남은 보안 수정은 `package.json`의 `overrides`로 관리합니다. Nextra 하위의 KaTeX는 `0.19.1`, `@ts-morph/common`이 사용하는 minimatch는 `11.0.9`로 한정합니다. 상위 패키지가 수정 버전을 정식 의존성으로 채택하면 해당 설정을 제거하고 설치, 취약점 검사, 수식·파일 선택·문서 렌더링 검증을 다시 수행합니다. TypeScript는 Nextra의 Twoslash가 지원하는 `6.0.3`을 사용합니다.
+Nextra 4.6.1의 간접 의존성에 남은 보안 수정은 `package.json`의 `overrides`로 관리합니다. Nextra 하위의 KaTeX는 `0.19.1`, `@ts-morph/common`이 사용하는 minimatch는 `11.0.12`로 한정합니다. 상위 패키지가 수정 버전을 정식 의존성으로 채택하면 해당 설정을 제거하고 설치, 취약점 검사, 수식·파일 선택·문서 렌더링 검증을 다시 수행합니다. TypeScript는 Nextra의 Twoslash가 지원하는 `6.0.3`을 사용합니다.
 
 `patches/nextra-theme-docs+4.6.1.patch`는 [Nextra 원본 수정 #4990](https://github.com/shuding/nextra/pull/4990)을 배포된 코드에 적용합니다. `Layout`의 전체 속성을 검증한 뒤 `children`을 테마 설정에서 제외하여 최신 Zod와 호환되게 합니다. 블로그의 의존성 유지보수 범위에서 관리하는 패치이며, `npm ci`의 `postinstall`에서 적용 실패 시 설치를 중단합니다. 공식 수정이 포함된 Nextra 배포판으로 갱신하면 패치를 제거하고 깨끗한 재설치와 전체 빌드·문서 검증을 수행합니다.
 
