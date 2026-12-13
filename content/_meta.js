@@ -19,6 +19,7 @@ export default {
   "docker": "docker",
   "k8s": "k8s",
   "cpp": "c++",
+  "game-development": "game development",
   "elasticsearch": "elasticsearch",
   "java": "java",
   "javascript": "javascript",

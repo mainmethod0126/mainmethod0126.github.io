@@ -13,7 +13,7 @@ const titleIcons = new Map([
   ["annotation scanner", "🗃"],
   ["오늘의 한식뷔페 메뉴가 궁금하다면? 밥고", "🗃"],
   ...[
-    "elasticsearch", "c++", "common", "design patterns", "network", "linux",
+    "elasticsearch", "c++", "game development", "common", "design patterns", "network", "linux",
     "command", "java", "spring", "webflux", "r2dbc", "jpa", "rdb", "nginx",
     "security", "javascript", "typescript", "nextjs", "nodejs", "vue", "msa",
     "k8s", "docker", "kafka", "jenkins", "serialized data structure", "webRTC",
