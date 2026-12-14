@@ -1,0 +1,196 @@
+.sequence {
+  --gutter: 12%;
+  --rail: color-mix(in srgb, currentColor 20%, transparent);
+  --muted: color-mix(in srgb, currentColor 76%, transparent);
+  --request: #2563eb;
+  --response: #00826d;
+  container-type: inline-size;
+  margin: 1.5rem 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+:global(.dark) .sequence {
+  --request: #82b3ff;
+  --response: #50dbc1;
+}
+
+.actors {
+  display: grid;
+  grid-template-columns: calc(2 * var(--gutter)) 1fr calc(2 * var(--gutter));
+  align-items: end;
+  padding-bottom: 0.65rem;
+  text-align: center;
+}
+
+.actors svg {
+  width: 1.45rem;
+  margin: 0 auto 0.35rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.actors small {
+  display: block;
+}
+
+.sequence small {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-inline: var(--gutter);
+  border-inline: 1px solid var(--rail);
+  background: linear-gradient(var(--rail), var(--rail)) center / 1px 100% no-repeat;
+  cursor: pointer;
+  list-style: none;
+}
+
+.row::-webkit-details-marker {
+  display: none;
+}
+
+.messages {
+  display: grid;
+  grid-auto-rows: minmax(3.5rem, auto);
+  align-items: center;
+  text-align: center;
+}
+
+.messages[data-server="IdP"] {
+  grid-area: 1 / 2;
+}
+
+.message {
+  padding-block: 0.35rem;
+}
+
+.message > span,
+.message > small {
+  display: block;
+  padding-inline: 0.6rem;
+}
+
+.arrow {
+  width: 100%;
+  margin-top: 0.2rem;
+  color: var(--muted);
+}
+
+.sequence [data-payload="SAMLRequest"] { color: var(--request); }
+.sequence [data-payload="SAMLResponse"] { color: var(--response); }
+
+.fields {
+  display: grid;
+  align-self: center;
+  justify-items: start;
+  gap: 0.15rem;
+  padding: 0.8rem 0.5rem 0.8rem 1.25rem;
+  font-size: 0.82rem;
+}
+
+.fields strong {
+  font-size: 0.92rem;
+}
+
+.fields span small {
+  margin-right: 0.3rem;
+}
+
+.toggle {
+  display: inline-flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  margin-top: 0.35rem;
+  border: 1px solid var(--rail);
+  border-radius: 0.5rem;
+}
+
+.toggle::after {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-0.1rem) rotate(45deg);
+}
+
+.exchange[open] .toggle::after {
+  transform: translateY(0.1rem) rotate(225deg);
+}
+
+.row:hover .toggle,
+.row:focus-visible .toggle,
+.exchange[open] .toggle {
+  background: color-mix(in srgb, var(--request) 10%, transparent);
+  border-color: var(--request);
+}
+
+.packet {
+  padding-block: 1rem 1.5rem;
+}
+
+.packet pre code {
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 36rem) {
+  .actors,
+  .row {
+    --gutter: 6%;
+  }
+
+  .actors {
+    grid-template-columns: 1fr auto 1fr;
+  }
+
+  .actors > span:first-child { text-align: left; }
+  .actors > span:last-child { text-align: right; }
+  .actors > span:first-child svg { margin-left: 0; }
+  .actors > span:last-child svg { margin-right: 0; }
+
+  .fields {
+    padding-inline: 0.6rem;
+  }
+}
+
+@container (max-width: 28rem) {
+  .actors small {
+    display: none;
+  }
+
+  .message span small,
+  .fields span small {
+    display: block;
+  }
+
+  .actors,
+  .message,
+  .fields strong {
+    font-size: 0.8rem;
+  }
+
+  .fields,
+  .message > span,
+  .message > small {
+    padding-inline: 0.4rem;
+  }
+
+  .toggle {
+    gap: 0.35rem;
+    padding-inline: 0.4rem;
+    white-space: nowrap;
+  }
+}

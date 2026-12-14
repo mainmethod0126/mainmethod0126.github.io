@@ -1,3 +1,5 @@
+import { SamlLoginSequence, SamlExchange } from "../../components/saml-login-sequence"
+
 # SAML 2.0 공급자 등록 시 어떤 값을 입력해야 할까?
 
 사내 위키에 “회사 계정으로 로그인” 버튼을 추가하려고 한다. 위키 설정 화면에서는 `IdP SSO URL`을 묻는다. 회사 인증을 담당하는 Okta에 위키를 앱으로 등록하려고 하니 이번에는 `Single sign-on URL`을 묻는다. 두 칸에 같은 주소를 넣으면 될까?
@@ -15,6 +17,143 @@
 3. 위키는 서명, 발급자, 어설션의 대상과 유효 시간 등을 검증하고 해당 사용자의 로그인 세션을 만든다.
 
 SAML 메시지를 전달하는 방식을 **바인딩**(Binding)이라고 한다. 여기서는 요청을 보낼 때 브라우저를 이동시키는 `HTTP-Redirect`를, 응답을 보낼 때 HTML 폼을 제출하는 `HTTP-POST`를 사용한다. [SAML 2.0 웹 브라우저 SSO 절차](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=14)
+
+### 로그인 시퀀스 다이어그램
+
+신우섭이 처음으로 위키 문서 `/docs/42`를 열었다고 하자. 위키와 인증 서버 모두 로그인 세션이 없는 상태다. 아래에서 **요청 XML**과 **응답 XML**을 펼쳐 보면 위키가 보낸 요청의 `ID`가 응답의 `InResponseTo`에 어떻게 돌아오는지 확인할 수 있다.
+
+<SamlLoginSequence>
+
+<SamlExchange phase="redirect">
+
+**02 · 위키가 브라우저에 보낸 응답**
+
+```http
+HTTP/1.1 302 Found
+Location: https://id.example.com/saml/sso?SAMLRequest=…&RelayState=r7K2
+```
+
+</SamlExchange>
+
+<SamlExchange phase="request">
+
+**03 · 브라우저가 인증 서버로 보낸 요청**
+
+```http
+GET /saml/sso?SAMLRequest=…&RelayState=r7K2 HTTP/1.1
+Host: id.example.com
+```
+
+`SAMLRequest`의 URL 인코딩과 Base64 인코딩을 차례로 풀고 DEFLATE 압축을 해제하면 아래와 같은 XML이 나온다. `Issuer`는 요청을 만든 위키의 Entity ID다. [HTTP-Redirect 바인딩](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=17)
+
+```xml
+<samlp:AuthnRequest
+    xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+    xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+    ID="_req42" Version="2.0" IssueInstant="2026-12-14T01:00:00Z"
+    Destination="https://id.example.com/saml/sso"
+    AssertionConsumerServiceURL="https://wiki.example.com/saml/acs"
+    ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST">
+  <saml:Issuer>https://wiki.example.com/saml/sp</saml:Issuer>
+  <samlp:NameIDPolicy
+      Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress"
+      AllowCreate="true" />
+</samlp:AuthnRequest>
+```
+
+</SamlExchange>
+
+<SamlExchange phase="response">
+
+**06 · 인증 서버가 브라우저에 보낸 HTML 폼**
+
+```html
+<form method="post" action="https://wiki.example.com/saml/acs">
+  <input type="hidden" name="SAMLResponse" value="…" />
+  <input type="hidden" name="RelayState" value="r7K2" />
+</form>
+```
+
+**07 · 브라우저가 위키의 ACS URL로 제출한 요청**
+
+```http
+POST /saml/acs HTTP/1.1
+Host: wiki.example.com
+Content-Type: application/x-www-form-urlencoded
+
+SAMLResponse=…&RelayState=r7K2
+```
+
+`SAMLResponse` 폼 필드의 값을 Base64로 디코딩한 예시다. 응답의 `Issuer`는 인증 서버의 Entity ID이고, 어설션의 `Audience`는 위키의 Entity ID다. 인코딩된 값과 전자 서명은 `…`로 줄여 표시했다. [HTTP-POST 바인딩](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=22)
+
+```xml
+<samlp:Response
+    xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+    xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+    xmlns:ds="http://www.w3.org/2000/09/xmldsig#"
+    ID="_resp73" Version="2.0" IssueInstant="2026-12-14T01:00:25Z"
+    InResponseTo="_req42" Destination="https://wiki.example.com/saml/acs">
+  <saml:Issuer>https://id.example.com/saml/idp</saml:Issuer>
+  <samlp:Status>
+    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success" />
+  </samlp:Status>
+  <saml:Assertion ID="_a91" Version="2.0" IssueInstant="2026-12-14T01:00:25Z">
+    <saml:Issuer>https://id.example.com/saml/idp</saml:Issuer>
+    <ds:Signature>…</ds:Signature>
+    <saml:Subject>
+      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">woosub@example.com</saml:NameID>
+      <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
+        <saml:SubjectConfirmationData
+            InResponseTo="_req42"
+            Recipient="https://wiki.example.com/saml/acs"
+            NotOnOrAfter="2026-12-14T01:05:25Z" />
+      </saml:SubjectConfirmation>
+    </saml:Subject>
+    <saml:Conditions NotBefore="2026-12-14T01:00:00Z"
+                     NotOnOrAfter="2026-12-14T01:05:25Z">
+      <saml:AudienceRestriction>
+        <saml:Audience>https://wiki.example.com/saml/sp</saml:Audience>
+      </saml:AudienceRestriction>
+    </saml:Conditions>
+    <saml:AuthnStatement AuthnInstant="2026-12-14T01:00:24Z">
+      <saml:AuthnContext>
+        <saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef>
+      </saml:AuthnContext>
+    </saml:AuthnStatement>
+    <saml:AttributeStatement>
+      <saml:Attribute Name="displayName">
+        <saml:AttributeValue>신우섭</saml:AttributeValue>
+      </saml:Attribute>
+    </saml:AttributeStatement>
+  </saml:Assertion>
+</samlp:Response>
+```
+
+</SamlExchange>
+
+<SamlExchange phase="session">
+
+**09 · 위키가 발급한 세션 쿠키와 돌아갈 문서 주소**
+
+```http
+HTTP/1.1 303 See Other
+Location: /docs/42
+Set-Cookie: WIKI_SID=s8X…; Path=/; Secure; HttpOnly; SameSite=Lax
+```
+
+**10 · 브라우저가 위키에 세션 쿠키와 함께 보낸 요청**
+
+```http
+GET /docs/42 HTTP/1.1
+Host: wiki.example.com
+Cookie: WIKI_SID=s8X…
+```
+
+</SamlExchange>
+
+</SamlLoginSequence>
+
+사용자가 입력한 비밀번호는 05단계에서 인증 서버로만 전송된다. 위키는 07단계에서 브라우저를 통해 전달받은 어설션을 검증한 뒤 자체 로그인 세션을 만든다.
 
 ## 인증 서버에 위키를 SP로 등록할 때
 
@@ -71,22 +210,22 @@ SAML 메시지를 전달하는 방식을 **바인딩**(Binding)이라고 한다.
 | NameID 원본 | 회사 계정의 기본 이메일 | 사용자마다 해당 필드의 값이 `NameID`에 들어감 |
 | 속성 매핑(Attribute Mapping) | `displayName` → 위키의 표시 이름 | IdP가 보낸 추가 정보를 위키의 사용자 프로필에 연결 |
 
-예를 들어 김민지의 회사 이메일이 `minji@example.com`이면 위키는 이 주소로 계정을 찾는다. 어설션에서 사용자 정보와 관련된 부분만 남기면 아래와 같다.
+예를 들어 신우섭의 회사 이메일이 `woosub@example.com`이면 위키는 이 주소로 계정을 찾는다. 어설션에서 사용자 정보와 관련된 부분만 남기면 아래와 같다.
 
 ```xml
 <Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion">
   <Subject>
-    <NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">minji@example.com</NameID>
+    <NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">woosub@example.com</NameID>
   </Subject>
   <AttributeStatement>
     <Attribute Name="displayName">
-      <AttributeValue>김민지</AttributeValue>
+      <AttributeValue>신우섭</AttributeValue>
     </Attribute>
   </AttributeStatement>
 </Assertion>
 ```
 
-위키에서 **표시 이름에 매핑할 SAML 속성명**을 묻는다면 `displayName`을 입력한다. `김민지`는 이번에 로그인한 사용자의 속성값이다. [Amazon Cognito의 SAML 속성 매핑 예시](https://docs.aws.amazon.com/ko_kr/cognito/latest/developerguide/cognito-user-pools-identity-provider.html)
+위키에서 **표시 이름에 매핑할 SAML 속성명**을 묻는다면 `displayName`을 입력한다. `신우섭`은 이번에 로그인한 사용자의 속성값이다. [Amazon Cognito의 SAML 속성 매핑 예시](https://docs.aws.amazon.com/ko_kr/cognito/latest/developerguide/cognito-user-pools-identity-provider.html)
 
 SAML 2.0에서도 `emailAddress` 형식의 URI에는 `SAML:1.1`이 들어간다. 형식을 직접 입력해야 한다면 XML의 `Format` 값을 그대로 쓴다. [SAML 2.0의 NameID 형식](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=78)
 
