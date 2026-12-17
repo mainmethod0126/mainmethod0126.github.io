@@ -1,0 +1,125 @@
+import { Tabs } from "nextra/components"
+
+# SAML 2.0 로그인 응답은 어떻게 검증할까?
+
+사내 위키에서 42번 문서를 열고 회사 계정으로 로그인했다. 회사 인증 서버가 보낸 응답에는 내가 속한 그룹이 `wiki-readers`라고 적혀 있다. 그런데 이 응답을 위키에 제출하는 쪽은 내 브라우저다. 위키에 도착하기 전에 그룹 이름이 `wiki-editors`로 바뀌면 편집 버튼이 생길까?
+
+**그룹 이름을 바꾸면 인증 정보의 해시값이 달라진다. 해시값까지 바꾸면 이번에는 회사 인증 서버의 전자 서명이 맞지 않는다.** 위키는 두 경우 모두 로그인을 거부한다.
+
+SAML 2.0으로 통합 로그인(SSO)을 구성하면 회사 인증 서버(IdP)가 사용자를 인증하고 그 결과를 위키(SP)에 전달할 수 있다. 이때 인증 결과와 사용자 속성을 담은 XML 요소를 **어설션**(Assertion)이라고 한다.
+
+[이전 글의 로그인 시퀀스](/security/saml2-provider-registration#로그인-시퀀스-다이어그램)에서는 위키가 로그인을 시작하고 회사 인증 서버가 어설션에 서명했다. 브라우저가 이 어설션이 담긴 `SAMLResponse`를 위키에 HTTP POST로 전달하면 위키는 무엇을 확인할까? 시퀀스의 **08단계**를 자세히 살펴보자.
+
+## 위키는 누구의 공개키로 서명을 확인할까?
+
+회사 관리자가 위키에 SSO를 설정할 때 인증 서버의 관리 화면이나 신뢰할 수 있는 메타데이터에서 **X.509 서명 인증서**를 받아 등록한다. 위키는 이 인증서에 들어 있는 공개키를 회사의 IdP 식별자와 함께 보관한다. 공개키와 짝을 이루는 **개인키**는 인증 서버가 보관하고 서명할 때만 쓴다. [IdP 메타데이터에서 서명 인증서 찾기](https://learn.microsoft.com/ko-kr/entra/identity-platform/federation-metadata)
+
+응답 XML의 `KeyInfo`에도 인증서가 들어 있을 수 있다. 이걸 그대로 믿으면 어떻게 될까? 누구든 자기 키로 문서에 서명하고 자기 인증서를 함께 보낼 수 있다. 그래서 위키는 **SSO를 설정할 때 등록해 둔 공개키**로 서명을 검증한다. 로그인할 때마다 인증 서버에 응답의 진위를 다시 물어볼 필요가 없다. [OWASP의 SAML 서명 검증 지침](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html#validate-signatures)
+
+예를 들어 가람과 나래 두 회사가 같은 위키 서비스를 쓴다고 하자. 사용자가 가람의 위키에서 로그인을 시작하면 위키는 요청 ID `_req42`와 함께 가람의 SSO 설정을 기억해 둔다. 응답이 돌아오면 가람이 등록한 공개키와 발급자 식별자를 사용한다. 나래에서 정상적으로 발급한 응답도 가람의 위키에서는 거부한다.
+
+## 전자 서명은 XML의 어느 부분을 보호할까?
+
+이전 글에서 `<ds:Signature>…</ds:Signature>`로 줄였던 부분을 펼쳐 보자. 어설션에 `groups` 속성을 추가했다. 아래는 서명 대상과 그룹의 위치를 볼 수 있게 일부 요소와 긴 값을 생략한 예시다.
+
+```xml
+<saml:Assertion ID="_a91" Version="2.0" IssueInstant="2026-12-14T01:00:25Z"
+    xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+    xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+  <saml:Issuer>https://id.example.com/saml/idp</saml:Issuer>
+  <ds:Signature>
+    <ds:SignedInfo>
+      <!-- 정규화 방식과 서명 알고리즘 생략 -->
+      <ds:Reference URI="#_a91">
+        <!-- 변환 규칙과 해시 알고리즘 생략 -->
+        <ds:DigestValue>QZ3hZpAA…</ds:DigestValue>
+      </ds:Reference>
+    </ds:SignedInfo>
+    <ds:SignatureValue>…</ds:SignatureValue>
+  </ds:Signature>
+  <!-- 사용자 식별자, 유효 조건, 인증 시각 등 생략 -->
+  <saml:AttributeStatement>
+    <saml:Attribute Name="groups">
+      <saml:AttributeValue>wiki-readers</saml:AttributeValue>
+    </saml:Attribute>
+  </saml:AttributeStatement>
+</saml:Assertion>
+```
+
+`Reference URI="#_a91"`은 `ID="_a91"`인 어설션을 가리킨다. `groups`는 `</ds:Signature>` 뒤에 있지만 같은 어설션 안에 있으므로 서명이 보호하는 범위에 들어간다.
+
+이 예제에서 인증 서버는 어설션에서 서명 요소 자체를 제외한 뒤 XML을 **정규화**(Canonicalization)한다. 속성 순서처럼 표기가 달라질 수 있는 부분을 정해진 규칙에 맞춰 바이트로 변환하는 과정이다. 그 결과의 SHA-256 해시를 Base64로 표현한 값이 `DigestValue`다.
+
+인증 서버는 이 해시값과 서명 대상을 가리키는 `Reference`가 들어 있는 `SignedInfo`를 정규화한 뒤 개인키로 서명한다. 그 서명이 `SignatureValue`다.
+
+위키의 SAML 라이브러리는 두 가지를 확인한다. [W3C XML 전자 서명 검증 절차](https://www.w3.org/TR/xmldsig-core1/#sec-CoreValidation)
+
+1. **서명 확인** — 등록한 공개키로 `SignedInfo`에 대한 `SignatureValue`를 검증한다.
+2. **해시 확인** — `Reference`가 가리키는 어설션에 같은 변환 규칙을 적용하고 해시를 다시 계산해 `DigestValue`와 비교한다.
+
+위키는 두 검사를 통과한 **바로 그 어설션**에서 사용자와 그룹을 읽어야 한다. 서명을 확인한 뒤 XML 전체에서 첫 번째 `NameID`를 다시 찾으면 검증한 어설션과 다른 곳에서 계정 정보를 읽을 수 있다. [W3C의 서명 대상 확인 지침](https://www.w3.org/TR/xmldsig-bestpractices/#practices-applications)
+
+## 그룹 이름과 해시값을 각각 바꿔 보면?
+
+이전 글의 응답 XML에 `groups`를 추가하고 테스트용 RSA 키로 어설션에 서명했다. 아래는 `SignatureValue`를 그대로 둔 채 그룹 이름과 해시값을 바꾸면서 .NET의 `SignedXml`로 검증한 결과다. 해시값은 앞 8자만 표시했다.
+
+<Tabs items={['원본', '그룹만 변경', '해시도 변경']}>
+<Tabs.Tab>
+
+```text
+그룹 이름             wiki-readers
+XML의 DigestValue    QZ3hZpAA…
+위키가 계산한 해시     QZ3hZpAA…
+```
+
+**검증 성공.** 두 해시가 같고 `SignedInfo`의 서명도 유효하다. 이제 이 어설션을 이번 로그인에 사용할 수 있는지 확인한다.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+```text
+그룹 이름             wiki-editors
+XML의 DigestValue    QZ3hZpAA…
+위키가 계산한 해시     MfIG6xhC…
+```
+
+**해시 불일치.** `SignedInfo`는 그대로여서 그 부분의 서명은 여전히 유효하다. 하지만 그룹 이름이 바뀌었으므로 어설션에서 다시 계산한 해시가 `DigestValue`와 다르다.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+```text
+그룹 이름             wiki-editors
+XML의 DigestValue    MfIG6xhC…
+위키가 계산한 해시     MfIG6xhC…
+```
+
+**서명 불일치.** 두 해시는 다시 같아졌다. 하지만 `DigestValue`를 바꾸면서 그 값을 담은 `SignedInfo`도 달라졌다. 원래 서명은 바뀐 `SignedInfo`에 대해 유효하지 않다.
+
+</Tabs.Tab>
+</Tabs>
+
+## 서명이 맞으면 바로 로그인해도 될까?
+
+인증 서버가 어제 발급한 응답을 오늘 그대로 받아도 서명과 해시는 맞는다. 위키는 응답의 성공 여부와 함께 **어느 회사가, 어떤 서비스의, 어느 로그인 요청에 대해 발급한 결과인지** 확인해야 한다. [SAML 2.0 웹 브라우저 SSO 응답 처리 규칙](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=19)
+
+| 확인할 값 | 위키가 대조하는 기준 |
+| --- | --- |
+| `Issuer` | 로그인하려는 회사에 등록한 IdP 식별자 `https://id.example.com/saml/idp` |
+| `Audience` | 위키의 SP 식별자 `https://wiki.example.com/saml/sp` |
+| `Recipient`와 `Destination` | 어설션의 수신 주소와 응답의 목적지가 위키의 응답 수신 주소(ACS URL) `https://wiki.example.com/saml/acs`와 일치하는지 확인 |
+| `InResponseTo` | 이 브라우저에서 로그인을 시작할 때 저장한 요청 ID `_req42`를 응답과 어설션의 요청 ID와 대조 |
+| `NotBefore`와 `NotOnOrAfter` | 어설션의 유효 시작 시각과 만료 시각, 수신자 확인 정보의 만료 시각 |
+| 어설션 `ID` | 같은 IdP가 발급한 `_a91`을 이미 사용했는지 확인 |
+
+예를 들어 만료 시각이 `01:05:25 UTC`라고 하자. 서버 간 시계 오차를 고려하지 않으면 `01:05:25`부터는 어설션을 받을 수 없다. 그렇다면 `01:00:26`에 이미 로그인에 쓴 어설션을 `01:00:27`에 다시 받으면 어떨까? **만료 전이라도 두 번째 제출은 거부한다.** [HTTP POST로 받은 어설션의 재사용 방지 규칙](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=20)
+
+위키 서버가 두 대라면 한쪽 메모리에만 사용 기록을 남겨서는 다른 쪽이 재사용을 알아채지 못한다. 두 서버가 공유하는 저장소에 회사, 발급자, 어설션 ID를 묶어 **처음 한 번만 등록**할 수 있게 한다. 동시에 같은 응답이 도착해도 한쪽만 성공하도록 중복 확인과 등록을 한 번에 처리하고, 어설션을 받아들일 수 있는 시간이 끝날 때까지 기록을 보관한다.
+
+## 그럼 편집 버튼은 누가 보여 줄까?
+
+[OAuth 2.0의 scope](/security/oauth2-scope)는 앱에 위임하는 접근 범위를 나타낸다. 이 예제의 SAML `groups` 속성은 인증 서버가 확인한 사용자의 그룹을 알려 준다. 그 그룹에 어떤 역할을 부여할지는 회사별로 위키에 설정한다.
+
+가람은 `wiki-readers`를 열람자로, `wiki-editors`를 편집자로 연결했다. 위키는 검증을 마친 어설션에서 사용자를 찾아 열람자 역할로 로그인 세션을 만든다. 처음에 연 42번 문서에는 편집 버튼이 보이지 않는다.
+
+나중에 가람이 이 사용자를 편집 그룹에 추가하면 어떻게 될까? 다음 로그인에서 위키는 새 그룹 정보가 담긴 어설션을 검증하고 편집자 역할을 적용한다. 실제 저장 요청이 들어오면 위키 서버는 해당 사용자가 **42번 문서를 수정할 권한**이 있는지도 확인한다.
