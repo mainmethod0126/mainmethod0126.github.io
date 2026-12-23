@@ -1,0 +1,125 @@
+import { Tabs } from "nextra/components"
+import styles from "./sso.module.css"
+
+# OAuth 2.0, OIDC, SAML 2.0은 어떻게 다를까?
+
+사내 위키에 회사 계정으로 로그인했다. 이제 위키가 내 캘린더에서 오늘 일정을 읽어 올 수 있을까?
+
+**로그인만으로는 읽을 수 없다.** 위키가 사용자의 신원을 확인하는 일을 **인증**, 사용자가 위키에 일정 읽기 권한을 주는 일을 **권한 위임**이라고 한다.
+
+| 표준 | 목적 | 누가 검증할까? | 무엇을 검증할까? |
+| --- | --- | --- | --- |
+| [OAuth 2.0](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4) | 권한 위임(인가) | 캘린더 API | 액세스 토큰 |
+| [OIDC](https://openid.net/specs/openid-connect-core-1_0.html#Introduction) | 사용자 인증 | 위키 | ID 토큰(JWT) |
+| [SAML 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=14) | 사용자 인증 | 위키 | SAML 어설션(XML) |
+
+## OAuth 2.0에서도 로그인 화면이 뜨는 이유는?
+
+위키에서 “내 일정 가져오기”를 누르면 캘린더 서비스가 로그인을 요구할 수 있다. 누가 위키에 일정 읽기 권한을 주는지 확인하기 위해서다. 이때 **사용자가 로그인한 곳은 캘린더 서비스**다. OAuth 2.0은 그 인증 결과를 위키에 전달하는 방법까지 표준화하지는 않는다.
+
+## 그럼 위키는 사용자를 어떻게 확인할까?
+
+**OIDC**(OpenID Connect)는 OAuth 2.0에 사용자 인증을 추가한 표준이다. 위키는 [`scope`](/security/oauth2-scope)에 `openid`를 포함해 사용자 인증을 요청한다. 로그인과 일정 읽기를 함께 요청해 두 토큰을 받았다면, 위키는 **ID 토큰**을 검증해 사용자를 확인하고 **액세스 토큰**으로 캘린더 API를 호출한다.
+
+**SAML 2.0**을 쓰면 OAuth 2.0 없이도 [회사 계정으로 통합 로그인(SSO)](/security/saml2-provider-registration)을 구현할 수 있다. 회사 인증 서버(IdP)가 사용자 인증 결과를 XML 어설션에 담아 보내면 위키는 [SAML 응답을 검증한 뒤](/security/saml2-response-validation) 로그인 세션을 만든다.
+
+## 시퀀스 다이어그램으로 비교하기
+
+탭을 바꿔 가며 **위키가 어떤 값을 받아서 어디에 쓰는지** 살펴보자. `calendar.read`는 예시로 정한 일정 읽기 권한이다.
+
+<Tabs items={["OAuth 2.0", "OIDC", "SAML 2.0"]}>
+<Tabs.Tab className={styles.flow}>
+
+이미 위키에 로그인한 사용자가 **내 일정 가져오기**를 누른다. 위키는 [인가 코드를 액세스 토큰으로 교환해](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) 일정을 조회한다.
+
+```mermaid
+---
+config:
+  sequence: { width: 92, height: 38, actorMargin: 12, messageMargin: 16, wrapPadding: 3, diagramMarginX: 4, mirrorActors: false }
+---
+sequenceDiagram
+    accTitle: OAuth 2.0으로 위키에 일정 읽기 권한 위임
+    accDescr: 사용자가 일정 읽기에 동의하면 위키가 인가 코드를 액세스 토큰으로 교환한다. 캘린더 API는 토큰과 권한을 확인하고 일정을 돌려준다.
+    participant B as 브라우저
+    participant W as 사내 위키
+    participant A as 인가 서버
+    participant C as 캘린더 API
+    B->>W: 일정 조회
+    W-->>B: 인가 서버 주소
+    B->>A: scope=calendar.read
+    A-->>B: 로그인 및 동의 화면
+    B->>A: 로그인 후 일정 읽기 허용
+    A-->>B: 위키로 이동 (인가 코드 포함)
+    B->>W: 인가 코드
+    W->>A: 인가 코드 제출
+    A-->>W: 액세스 토큰
+    W->>C: 액세스 토큰으로 일정 조회
+    Note over C: 토큰과<br/>권한 확인
+    C-->>W: 오늘 일정
+    W-->>B: 일정 표시
+```
+
+</Tabs.Tab>
+<Tabs.Tab className={styles.flow}>
+
+위키가 `openid`를 추가해 **로그인과 일정 조회**를 함께 요청한다. [인가 코드를 교환하면](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowSteps) 액세스 토큰과 **ID 토큰**을 받는다.
+
+```mermaid
+---
+config:
+  sequence: { width: 92, height: 38, actorMargin: 12, messageMargin: 16, wrapPadding: 3, diagramMarginX: 4, mirrorActors: false }
+---
+sequenceDiagram
+    accTitle: OIDC로 위키에 로그인하고 액세스 토큰으로 일정 조회
+    accDescr: 위키가 인가 코드를 두 토큰으로 교환한다. ID 토큰을 검증해 로그인 세션을 만들고 액세스 토큰으로 일정을 조회한다.
+    participant B as 브라우저
+    participant W as 사내 위키
+    participant A as 인증 서버
+    participant C as 캘린더 API
+    B->>W: 로그인 요청
+    W-->>B: 인증 서버 주소
+    B->>A: scope=openid calendar.read
+    A-->>B: 로그인 및 동의 화면
+    B->>A: 로그인 후 일정 읽기 허용
+    A-->>B: 위키로 이동 (인가 코드 포함)
+    B->>W: 인가 코드
+    W->>A: 인가 코드 제출
+    A-->>W: ID 토큰과<br/>액세스 토큰
+    Note over W: ID 토큰 검증<br/>세션 생성
+    W->>C: 액세스 토큰으로 일정 조회
+    Note over C: 토큰과<br/>권한 확인
+    C-->>W: 오늘 일정
+    W-->>B: 세션 쿠키와<br/>오늘 일정
+```
+
+</Tabs.Tab>
+<Tabs.Tab className={styles.flow}>
+
+사용자가 **회사 계정으로 로그인**을 누른다. 브라우저가 인증 서버의 응답을 위키에 전달한다. 이 과정에서 캘린더 접근 권한은 요청하지 않는다.
+
+```mermaid
+---
+config:
+  sequence: { width: 126, height: 38, actorMargin: 12, messageMargin: 18, wrapPadding: 3, diagramMarginX: 4, mirrorActors: false }
+---
+sequenceDiagram
+    accTitle: SAML 2.0으로 회사 계정을 이용해 위키에 로그인
+    accDescr: 브라우저가 위키의 인증 요청을 회사 인증 서버에 전달한다. 위키는 브라우저를 통해 돌아온 응답과 어설션을 검증하고 로그인 세션을 만든다.
+    participant B as 브라우저
+    participant W as 사내 위키 (SP)
+    participant A as 인증 서버 (IdP)
+    B->>W: 로그인 요청
+    W-->>B: SAMLRequest와<br/>인증 서버 주소
+    B->>A: 인증 요청 전달 (AuthnRequest)
+    A-->>B: 회사 로그인 화면
+    B->>A: 회사 계정으로 인증
+    A-->>B: 서명된 어설션을 담은<br/>SAMLResponse
+    B->>W: SAMLResponse<br/>폼 제출
+    Note over W: 응답과 어설션 검증<br/>세션 생성
+    W-->>B: 세션 쿠키 발급
+```
+
+</Tabs.Tab>
+</Tabs>
+
+회사 인증은 끝났는데 위키에 내 계정이 아직 없다면 어떻게 될까? [첫 로그인 때 계정을 만드는 JIT 프로비저닝](/security/jit-provisioning)에서 이어서 살펴보자.

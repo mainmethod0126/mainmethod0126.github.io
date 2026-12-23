@@ -1,0 +1,70 @@
+import styles from "./sso.module.css"
+
+# 첫 로그인 때 계정을 만드는 JIT 프로비저닝
+
+입사 첫날, 신우섭은 사내 위키에서 “회사 계정으로 로그인”을 누르고 42번 문서를 즐겨찾기에 추가했다. 위키에 가입한 적도 없고 관리자가 미리 계정을 만들어 준 적도 없다. 그럼 위키는 즐겨찾기를 어느 계정에 저장했을까?
+
+**위키가 첫 로그인 때 신우섭의 계정을 직접 만들었다.** 이렇게 사용자가 처음 로그인할 때 서비스가 인증 서버에서 받은 정보로 계정을 자동 생성하는 방식을 **JIT 프로비저닝**(Just-In-Time Provisioning)이라고 한다.
+
+[이전 글에서 살펴본 OIDC와 SAML](/security/oauth2-oidc-saml2)은 위키가 사용자의 신원을 확인하는 데 쓰인다. 인증에 성공한 사용자의 계정을 자동으로 만들려면 위키에서 JIT를 지원하고 해당 기능을 켜야 한다. [Atlassian의 JIT 프로비저닝 동작 방식](https://confluence.atlassian.com/enterprise/jit-user-provisioning-1005342579.html)
+
+## 첫 로그인과 재로그인은 어디서 달라질까?
+
+신우섭이 다니는 가람에서는 직원들이 OIDC로 사내 위키에 로그인한다. 회사 관리자는 인증 서버가 ID 토큰에 직원의 그룹 정보를 담아 보내도록 설정했다. 위키는 `wiki-readers` 그룹에 속한 직원에게만 열람자 계정을 만들어 준다.
+
+아래 그림은 사용자가 회사 계정으로 인증을 마치고 위키로 돌아오는 시점부터 시작한다. 위키는 ID 토큰을 검증하고 그룹을 확인한 뒤 발급자(`iss`)와 사용자 식별자(`sub`)를 **한 쌍으로 묶어** 계정을 찾는다.
+
+<figure className={styles.flow}>
+
+```mermaid
+---
+config:
+  sequence: { width: 92, height: 38, actorMargin: 12, messageMargin: 16, wrapPadding: 3, diagramMarginX: 4, mirrorActors: false }
+---
+sequenceDiagram
+    accTitle: 위키의 첫 로그인과 재로그인 처리 과정
+    accDescr: 위키가 ID 토큰을 검증하고 그룹을 확인한 뒤 발급자와 사용자 식별자로 계정을 찾는다. 계정이 없으면 열람자 계정을 만들고, 있으면 기존 계정으로 로그인한다.
+    participant B as 브라우저
+    participant W as 사내 위키
+    participant I as 인증 서버
+    participant D as 위키 DB
+    B->>W: 인가 코드
+    W->>I: 인가 코드 제출
+    I-->>W: ID 토큰과<br/>액세스 토큰
+    Note over W: ID 토큰 검증<br/>그룹 확인
+    W->>D: iss와 sub로 계정 조회
+    alt 첫 로그인
+        D-->>W: 계정 없음
+        W->>D: 열람자 계정 생성 (JIT)
+        D-->>W: 새 계정 73번
+    else 재로그인
+        D-->>W: 기존 계정 73번
+    end
+    W-->>B: 세션 쿠키 발급
+```
+
+</figure>
+
+위키는 73번 계정에 “42번 문서를 즐겨찾기에 추가했다”는 기록을 남긴다. 로그아웃하면 로그인 세션은 끝나지만 **73번 계정과 즐겨찾기는 그대로 남는다.**
+
+## 이메일 주소가 바뀌면 새 계정이 생길까?
+
+신우섭(`u17`)이 회사 이메일 주소를 바꾸고, 새로 입사한 직원(`u28`)이 신우섭의 이전 주소를 받았다고 하자. 두 사람의 ID 토큰은 모두 가람의 인증 서버가 발급하므로 `iss`가 같다. 이 위키는 로그인할 때마다 최신 이메일 주소를 계정에 반영한다.
+
+<div className={styles.accounts}>
+
+| `sub` | 회사 이메일 | 위키 계정 |
+| --- | --- | --- |
+| `u17` | `shin@example.com` | 73번 생성 |
+| `u17` | `woosub@example.com` | 73번 유지 |
+| `u28` | `shin@example.com` | 74번 생성 |
+
+</div>
+
+신우섭은 새 주소로 로그인해도 42번 문서를 즐겨찾기에서 볼 수 있다. 이전 주소를 받은 직원은 `sub`가 다르므로 자기 계정으로 시작한다. 이메일만 보고 계정을 연결했다면 다른 사람의 기록이 보일 수 있다. [OpenID Connect Core §5.7 — 사용자 식별자와 이메일의 차이](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
+
+## 퇴사하면 위키 계정도 사라질까?
+
+**JIT는 사용자가 로그인할 때 작동한다.** 신우섭이 퇴사해 회사 계정이 차단되면 새로 로그인할 수 없다. 위키가 로그인할 때만 사용자 정보를 받는다면 퇴사 사실을 알 수 없어 73번 계정은 그대로 남는다. [Microsoft의 JIT 프로비저닝 설명](https://learn.microsoft.com/ko-kr/entra/identity/app-provisioning/isv-automatic-provisioning-multi-tenant-apps)
+
+이때는 시스템 간에 사용자 계정을 관리하는 표준인 **SCIM**을 쓸 수 있다. [SCIM으로 회사와 위키의 계정을 동기화](https://learn.microsoft.com/ko-kr/entra/identity/app-provisioning/how-provisioning-works)하면 다음 로그인을 기다리지 않고 퇴사자의 위키 계정을 비활성화할 수 있다. 이미 열어 둔 위키에서도 접근을 막으려면 [위키가 발급한 세션을 종료하는 처리](https://learn.microsoft.com/ko-kr/entra/identity/users/users-revoke-access)도 필요하다.
